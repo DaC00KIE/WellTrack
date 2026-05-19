@@ -16,6 +16,7 @@ final class HomeViewModel: ObservableObject {
     @Published var screenTime: Double = 5
     @Published var sleep: Double = 7
     @Published var physicalActivity: Double = 3
+    @Published var gender: String = "Male"
 
     @Published var anxiousBeforeExams: String = "no"
     @Published var academicPerformanceChange: String = "stable"
@@ -35,6 +36,7 @@ final class HomeViewModel: ObservableObject {
                 screenTime: screenTime,
                 sleep: sleep,
                 physicalActivity: physicalActivity,
+                gender: gender,
                 anxiousBeforeExams: anxiousBeforeExams,
                 academicPerformanceChange: academicPerformanceChange
             )

@@ -18,6 +18,10 @@ final class AppState: ObservableObject {
     init() {
         self.user = LocalStorageManager.shared.loadUser()
     }
+    
+    init(name: String, age: Int, gender: String, profile: UserProfileType){
+        self.user = UserFactory.create(name: name, age: age, gender: gender, profile: profile)
+    }
 
     // MARK: - Persistence
 
@@ -171,15 +175,33 @@ final class AppState: ObservableObject {
         )
     }
     
-    func interpretedPrediction(from response: PredictionResponse, threshold: Double = 0.5) -> (label: String, color: Color) {
-
-        let p = response.result.probability
-
-        if p >= threshold {
-            return ("High Stress", .red)
+//    func interpretedPrediction(from response: PredictionResponse, threshold: Double = 0.4) -> (label: String, color: Color) {
+//
+//        let p = response.result.probability
+//
+//        if p >= threshold {
+//            return ("High Stress", .red)
+//        } else {
+//            return ("Low Stress", .green)
+//        }
+//    }
+    
+    func interpretedPrediction(from response: PredictionResponse) -> (label: String, color: Color) {
+        let apiLabel = response.result.label // result, Med/High, or Low
+        
+        // 3. Logika penentuan warna dinamis berdasarkan label dan tingkat probabilitas
+        let uiColor: Color
+        
+        if response.result.prediction == 1 {
+            // If model says Stress (Class 1)
+            uiColor = .red
         } else {
-            return ("Low Stress", .green)
+            // else no Stress (Class 0)
+            uiColor = .green
         }
+        
+        // 4. Kembalikan pasangan teks label asli dari API dan warna dinamis untuk SwiftUI
+        return (label: apiLabel, color: uiColor)
     }
     
     @Published var lastPrediction: PredictionResponse?
@@ -189,6 +211,7 @@ final class AppState: ObservableObject {
         screenTime: Double,
         sleep: Double,
         activity: Double,
+        gender: String,
         anxious: String,
         performance: String
     ) {
@@ -200,6 +223,7 @@ final class AppState: ObservableObject {
                     screenTime: screenTime,
                     sleep: sleep,
                     physicalActivity: activity,
+                    gender: gender,
                     anxiousBeforeExams: anxious,
                     academicPerformanceChange: performance
                 )

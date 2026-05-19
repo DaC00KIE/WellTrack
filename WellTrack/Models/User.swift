@@ -12,6 +12,7 @@ struct User: Identifiable, Codable {
 
     // Profile
     var name: String?
+    var gender: String?
     var createdAt: Date
     var age: Int?
 
