@@ -53,8 +53,9 @@ final class LocalStorageManager {
     private func createDefaultUser() -> User {
         User(
             id: UUID(),
-            name: nil,
+            name: "Gavin",
             createdAt: Date(),
+            age: 21,
 
             screenTimeEntries: [],
             sleepEntries: [],

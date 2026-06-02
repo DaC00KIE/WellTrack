@@ -59,17 +59,14 @@ struct HomeView: View {
             // MARK: - METRICS
             VStack(spacing: 10) {
                 metricRow(title: "Screen Time", value: screen, unit: "hrs")
-                metricRow(title: "Sleep", value: sleep, unit: "hrs")
+                metricRow(title: "Sleep", value: sleep, unit: "hrs avg/night")
                 metricRow(title: "Physical Activity", value: activity, unit: "hrs/week")
             }
 
             Divider().padding(.vertical, 4)
 
             // MARK: - HEALTH SYNC
-            Button("Sync with Apple Health") {
-                appState.syncHealthData()
-            }
-            .buttonStyle(.borderedProminent)
+            healthSyncSection
 
             // MARK: - PREDICTION
             predictionSection
@@ -88,6 +85,122 @@ struct HomeView: View {
             RoundedRectangle(cornerRadius: 16)
                 .stroke(Color.gray.opacity(0.2), lineWidth: 1)
         )
+    }
+
+    // MARK: - HEALTH SYNC SECTION
+
+    private var healthSyncSection: some View {
+
+        VStack(alignment: .leading, spacing: 10) {
+
+            // Sync button
+            Button {
+                appState.syncHealthData()
+            } label: {
+                HStack(spacing: 8) {
+                    if appState.isSyncing {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                            .scaleEffect(0.8)
+                    } else {
+                        Image(systemName: "heart.fill")
+                    }
+                    Text(appState.isSyncing ? "Syncing..." : "Sync with Apple Health")
+                        .bold()
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(appState.isSyncing)
+
+            // Sync result notification
+            if let result = appState.syncResult {
+                syncResultView(result: result)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .animation(.easeInOut(duration: 0.3), value: appState.syncResult != nil)
+            }
+        }
+    }
+
+    // MARK: - SYNC RESULT VIEW
+
+    private func syncResultView(result: SyncResult) -> some View {
+
+        VStack(alignment: .leading, spacing: 6) {
+
+            // Sleep row
+            syncDataRow(
+                icon: "moon.fill",
+                label: "Sleep (last 7 days)",
+                value: result.sleepHours,
+                unit: "hrs avg/night",
+                isNew: result.sleepIsNew
+            )
+
+            // Activity row
+            syncDataRow(
+                icon: "figure.run",
+                label: "Physical Activity (last 7 days)",
+                value: result.activityHours,
+                unit: "hrs total",
+                isNew: result.activityIsNew
+            )
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color(.tertiarySystemBackground))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(Color.gray.opacity(0.15), lineWidth: 1)
+        )
+    }
+
+    private func syncDataRow(
+        icon: String,
+        label: String,
+        value: Double?,
+        unit: String,
+        isNew: Bool
+    ) -> some View {
+
+        HStack(spacing: 8) {
+
+            Image(systemName: icon)
+                .foregroundColor(value != nil ? .blue : .gray)
+                .frame(width: 18)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(label)
+                    .fontWeight(.semibold)
+                    .foregroundColor(.primary)
+
+                if let value {
+                    HStack(spacing: 4) {
+                        Text("\(value, specifier: "%.1f") \(unit)")
+                            .foregroundColor(.secondary)
+
+                        if isNew {
+                            Text("NEW")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Color.green)
+                                .cornerRadius(4)
+                        } else {
+                            Text("Already up to date")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                } else {
+                    Text("No data found in Apple Health")
+                        .foregroundColor(.orange)
+                }
+            }
+        }
     }
 
     // MARK: - METRIC ROW
@@ -186,19 +299,10 @@ struct HomeView: View {
 }
 
 // MARK: - PREVIEW
-//#Preview {
-//
-//    let state = AppState(factory: .highStress, days: 7)
-//
-//    return HomeView()
-//        .environmentObject(state)
-//}
 
 #Preview {
-    //genders are "Male" or "Female"
-    
-    let state = AppState(name: "Stressing Person", age: 20, gender: "Male", profile: .highStress)
-    
+    let state = AppState(name: "Gavin", age: 21, gender: "Male", profile: .balanced)
+
     HomeView()
         .environmentObject(state)
 }

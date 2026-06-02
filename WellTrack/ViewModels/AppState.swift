@@ -1,9 +1,21 @@
+// MARK: - Sync Result
+
+/// Holds the outcome of a HealthKit sync so HomeView can display
+/// exactly what data was received (or not found).
+struct SyncResult {
+    var sleepHours: Double?       // avg nightly sleep hrs (nil = no data)
+    var sleepIsNew: Bool          // true = new entries were added
+    var activityHours: Double?    // total activity hrs this week (nil = no data)
+    var activityIsNew: Bool       // true = new entries were added
+}
+
 //
 //  AppState.swift
 //  WellTrack
 //
-//  Created by Gerald Gavin Lienardi on 18/05/26.
+//  Revised by Claude
 //
+
 import Foundation
 import SwiftUI
 import Combine
@@ -14,12 +26,18 @@ final class AppState: ObservableObject {
     // MARK: - Single Source of Truth
     @Published var user: User
 
+    // MARK: - Sync State (use these to drive UI feedback in HomeView)
+    @Published var isSyncing: Bool = false
+    @Published var syncResult: SyncResult? = nil  // ← add this    @Published var syncMessage: String? = nil   // e.g. "Synced 7.2 hrs sleep ✓" or "Sleep data not found"
+
     // MARK: - Init
+
     init() {
         self.user = LocalStorageManager.shared.loadUser()
+        self.user.name = "Gavin"
     }
-    
-    init(name: String, age: Int, gender: String, profile: UserProfileType){
+
+    init(name: String, age: Int, gender: String, profile: UserProfileType) {
         self.user = UserFactory.create(name: name, age: age, gender: gender, profile: profile)
     }
 
@@ -37,105 +55,113 @@ final class AppState: ObservableObject {
 
     func addScreenTime(start: Date, end: Date, note: String? = nil, source: EntrySource = .manual) {
 
-            let duration = max(end.timeIntervalSince(start) / 3600, 0)
+        let duration = max(end.timeIntervalSince(start) / 3600, 0)
 
-            let entry = ScreenTimeEntry(
-                id: UUID(),
-                startTime: start,
-                endTime: end,
-                durationHours: duration,
-                note: note,
-                source: source
-            )
+        let entry = ScreenTimeEntry(
+            id: UUID(),
+            startTime: start,
+            endTime: end,
+            durationHours: duration,
+            note: note,
+            source: source
+        )
 
-            user.screenTimeEntries.append(entry)
+        user.screenTimeEntries.append(entry)
+        save()
+    }
 
-            save()
-        }
-    
-        func averageScreenTimeLast7Days() -> Double? {
+    func averageScreenTimeLast7Days() -> Double? {
 
-            let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date())!
+        let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date())!
+        let recent = user.screenTimeEntries.filter { $0.startTime >= cutoff }
 
-            let recent = user.screenTimeEntries.filter {
-                $0.startTime >= cutoff
-            }
+        guard !recent.isEmpty else { return nil }
 
-            guard !recent.isEmpty else { return nil }
+        let total = recent.reduce(0) { $0 + $1.durationHours }
+        return total / Double(recent.count)
+    }
 
-            let total = recent.reduce(0) { $0 + $1.durationHours }
+    // MARK: - SLEEP
 
-            return total / Double(recent.count)
-        }
+    func addSleep(start: Date, end: Date, note: String? = nil, source: EntrySource = .manual) {
 
-        // MARK: - SLEEP
+        let duration = max(end.timeIntervalSince(start) / 3600, 0)
 
-        func addSleep(start: Date, end: Date, note: String? = nil, source: EntrySource = .manual) {
+        let entry = SleepEntry(
+            id: UUID(),
+            startTime: start,
+            endTime: end,
+            durationHours: duration,
+            note: note,
+            source: source
+        )
 
-            let duration = max(end.timeIntervalSince(start) / 3600, 0)
+        user.sleepEntries.append(entry)
+        save()
+    }
 
-            let entry = SleepEntry(
-                id: UUID(),
-                startTime: start,
-                endTime: end,
-                durationHours: duration,
-                note: note,
-                source: source
-            )
+    func averageSleepLast7Days() -> Double? {
 
-            user.sleepEntries.append(entry)
+        let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date())!
+        let recent = user.sleepEntries.filter { $0.startTime >= cutoff }
 
-            save()
-        }
-    
-        func averageSleepLast7Days() -> Double? {
+        guard !recent.isEmpty else { return nil }
 
-            let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date())!
+        // Sleep from HealthKit comes in as many short segments per night
+        // (Core, REM, Deep stages). We group them by which night they belong to
+        // before averaging — otherwise we'd average 20+ tiny segments instead
+        // of 7 nightly totals, giving a misleadingly low number.
+        //
+        // "Which night" = the calendar date of wake-up (endTime).
+        // e.g. sleep starting 11pm Mon, ending 7am Tue → belongs to Tuesday.
+        // This matches how the Health app itself groups sleep sessions.
 
-            let recent = user.sleepEntries.filter {
-                $0.startTime >= cutoff
-            }
+        let calendar = Calendar.current
 
-            guard !recent.isEmpty else { return nil }
+        // Group entries by wake-up day
+        var nightlyTotals: [DateComponents: Double] = [:]
 
-            let total = recent.reduce(0) { $0 + $1.durationHours }
-
-            return total / Double(recent.count)
-        }
-
-        // MARK: - ACTIVITY
-
-        func addActivity(start: Date, end: Date, note: String? = nil, source: EntrySource = .manual) {
-
-            let duration = max(end.timeIntervalSince(start) / 3600, 0)
-
-            let entry = ActivityEntry(
-                id: UUID(),
-                startTime: start,
-                endTime: end,
-                durationHours: duration,
-                note: note,
-                source: source
-            )
-
-            user.activityEntries.append(entry)
-
-            save()
+        for entry in recent {
+            let wakeDay = calendar.dateComponents([.year, .month, .day], from: entry.endTime)
+            nightlyTotals[wakeDay, default: 0] += entry.durationHours
         }
 
-        func totalActivityLast7Days() -> Double? {
+        guard !nightlyTotals.isEmpty else { return nil }
 
-            let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date())!
+        // Average the per-night totals
+        let totalAcrossNights = nightlyTotals.values.reduce(0, +)
+        return totalAcrossNights / Double(nightlyTotals.count)
+    }
 
-            let recent = user.activityEntries.filter {
-                $0.startTime >= cutoff
-            }
+    // MARK: - ACTIVITY
 
-            guard !recent.isEmpty else { return nil }
+    func addActivity(start: Date, end: Date, note: String? = nil, source: EntrySource = .manual) {
 
-            return recent.reduce(0) { $0 + $1.durationHours }
-        }
-    
+        let duration = max(end.timeIntervalSince(start) / 3600, 0)
+
+        let entry = ActivityEntry(
+            id: UUID(),
+            startTime: start,
+            endTime: end,
+            durationHours: duration,
+            note: note,
+            source: source
+        )
+
+        user.activityEntries.append(entry)
+        save()
+    }
+
+    func totalActivityLast7Days() -> Double? {
+
+        let cutoff = Calendar.current.date(byAdding: .day, value: -7, to: Date())!
+        let recent = user.activityEntries.filter { $0.startTime >= cutoff }
+
+        guard !recent.isEmpty else { return nil }
+
+        return recent.reduce(0) { $0 + $1.durationHours }
+    }
+
     // MARK: - Derived State
 
     var hasData: Bool {
@@ -147,64 +173,138 @@ final class AppState: ObservableObject {
     var latestScreenTime: Double? {
         user.screenTimeEntries
             .sorted { $0.startTime < $1.startTime }
-            .last?
-            .durationHours
+            .last?.durationHours
     }
 
     var latestSleep: Double? {
         user.sleepEntries
             .sorted { $0.startTime < $1.startTime }
-            .last?
-            .durationHours
+            .last?.durationHours
     }
 
     var latestActivity: Double? {
         user.activityEntries
             .sorted { $0.startTime < $1.startTime }
-            .last?
-            .durationHours
+            .last?.durationHours
     }
-
-    // MARK: - Convenience: last full snapshot (for ML input later)
 
     var latestSnapshot: (screen: Double?, sleep: Double?, activity: Double?) {
-        (
-            latestScreenTime,
-            latestSleep,
-            latestActivity
-        )
+        (latestScreenTime, latestSleep, latestActivity)
     }
-    
-//    func interpretedPrediction(from response: PredictionResponse, threshold: Double = 0.4) -> (label: String, color: Color) {
-//
-//        let p = response.result.probability
-//
-//        if p >= threshold {
-//            return ("High Stress", .red)
-//        } else {
-//            return ("Low Stress", .green)
-//        }
-//    }
-    
-    func interpretedPrediction(from response: PredictionResponse) -> (label: String, color: Color) {
-        let apiLabel = response.result.label // result, Med/High, or Low
-        
-        // 3. Logika penentuan warna dinamis berdasarkan label dan tingkat probabilitas
-        let uiColor: Color
-        
-        if response.result.prediction == 1 {
-            // If model says Stress (Class 1)
-            uiColor = .red
-        } else {
-            // else no Stress (Class 0)
-            uiColor = .green
+
+    // MARK: - APPLE HEALTH SYNC
+
+    /// Main entry point. Requests authorization ONCE, then fetches sleep and activity.
+    /// Uses a DispatchGroup so both fetches complete before the result is shown.
+    func syncHealthData() {
+
+        isSyncing = true
+        syncResult = nil
+
+        HealthKitManager.shared.requestAuthorization { [weak self] success, _ in
+            guard let self else { return }
+
+            guard success else {
+                self.isSyncing = false
+                print("[HealthKit] Access denied. Ask user to enable in Settings > Privacy > Health.")
+                return
+            }
+
+            // Use a DispatchGroup so we wait for BOTH fetches before showing the result
+            let group = DispatchGroup()
+            var sleepHours: Double? = nil
+            var sleepIsNew = false
+            var activityHours: Double? = nil
+            var activityIsNew = false
+
+            // FETCH SLEEP
+            group.enter()
+            HealthKitManager.shared.fetchLatestSleep { samples in
+                defer { group.leave() }
+
+                guard !samples.isEmpty else {
+                    print("[HealthKit] No sleep data found in the last 7 days.")
+                    return
+                }
+
+                var newCount = 0
+                for sample in samples {
+                    let alreadyExists = self.user.sleepEntries.contains {
+                        $0.startTime == sample.startDate && $0.endTime == sample.endDate
+                    }
+                    guard !alreadyExists else { continue }
+                    self.addSleep(
+                        start: sample.startDate,
+                        end: sample.endDate,
+                        note: "Imported from Apple Health",
+                        source: .healthKit
+                    )
+                    newCount += 1
+                }
+
+                // Compute average nightly sleep from the samples just fetched
+                let calendar = Calendar.current
+                var nightlyTotals: [DateComponents: Double] = [:]
+                for sample in samples {
+                    let wakeDay = calendar.dateComponents([.year, .month, .day], from: sample.endDate)
+                    nightlyTotals[wakeDay, default: 0] += sample.durationHours
+                }
+                let total = nightlyTotals.values.reduce(0, +)
+                sleepHours = total / Double(nightlyTotals.count)
+                sleepIsNew = newCount > 0
+            }
+
+            // FETCH ACTIVITY
+            group.enter()
+            HealthKitManager.shared.fetchLatestActivity { samples in
+                defer { group.leave() }
+
+                guard !samples.isEmpty else {
+                    print("[HealthKit] No workout data found in the last 7 days.")
+                    return
+                }
+
+                var newCount = 0
+                for sample in samples {
+                    let alreadyExists = self.user.activityEntries.contains {
+                        $0.startTime == sample.startDate && $0.endTime == sample.endDate
+                    }
+                    guard !alreadyExists else { continue }
+                    self.addActivity(
+                        start: sample.startDate,
+                        end: sample.endDate,
+                        note: "Imported from Apple Health (\(sample.workoutType))",
+                        source: .healthKit
+                    )
+                    newCount += 1
+                }
+
+                activityHours = samples.reduce(0) { $0 + $1.durationHours }
+                activityIsNew = newCount > 0
+            }
+
+            // When both fetches are done, publish the result to the UI
+            group.notify(queue: .main) {
+                self.isSyncing = false
+                self.syncResult = SyncResult(
+                    sleepHours: sleepHours,
+                    sleepIsNew: sleepIsNew,
+                    activityHours: activityHours,
+                    activityIsNew: activityIsNew
+                )
+            }
         }
-        
-        // 4. Kembalikan pasangan teks label asli dari API dan warna dinamis untuk SwiftUI
-        return (label: apiLabel, color: uiColor)
     }
-    
+
+    // MARK: - PREDICTION
+
     @Published var lastPrediction: PredictionResponse?
+
+    func interpretedPrediction(from response: PredictionResponse) -> (label: String, color: Color) {
+
+        let uiColor: Color = response.result.prediction == 1 ? .red : .green
+        return (label: response.result.label, color: uiColor)
+    }
 
     func fetchPrediction(
         age: Double,
@@ -228,57 +328,13 @@ final class AppState: ObservableObject {
                     academicPerformanceChange: performance
                 )
 
-                DispatchQueue.main.async {
-                    self.lastPrediction = result
-                }
+                self.lastPrediction = result
+                
+                print("Prediction succeeded")
 
             } catch {
-                print("Prediction failed:", error)
+                print("[Prediction] Failed: \(error.localizedDescription)")
             }
         }
-    }
-    
-    // APPLE HEALTH CONNECTION
-    func syncHealthData() {
-        syncSleepData()
-        syncActivityData()
-    }
-    
-    func syncSleepData() {
-        HealthKitManager.shared.requestAuthorization { success, _ in
-            guard success else { return }
-            
-            HealthKitManager.shared.fetchLatestSleep { sleep in
-                DispatchQueue.main.async {
-                    if let sleep {
-                        self.addSleep(
-                            start: Date().addingTimeInterval(-sleep * 3600),
-                            end: Date(),
-                            note: "Imported from HealthKit"
-                        )
-                    }
-                }
-            }
-        }
-        print("Successfully synced Sleep - shmimimimi")
-    }
-    
-    func syncActivityData() {
-        HealthKitManager.shared.requestAuthorization { success, _ in
-            guard success else { return }
-
-            HealthKitManager.shared.fetchLatestActivity { activity in
-                DispatchQueue.main.async {
-                    if let activity {
-                        self.addActivity(
-                            start: Date().addingTimeInterval(-activity * 3600),
-                            end: Date(),
-                            note: "Imported from HealthKit"
-                        )
-                    }
-                }
-            }
-        }
-        print("Successfully synced Activity - hoohaa!!")
     }
 }
